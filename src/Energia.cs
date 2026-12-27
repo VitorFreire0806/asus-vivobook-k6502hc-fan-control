@@ -6,6 +6,7 @@ using System.Threading;
 
 public class LeituraEnergia
 {
+    public double Mhz = -1;   // velocidade real media da CPU
     public double Cpu = -1, Ram = -1, Gpu = -1;  // W medidos; -1 = indisponivel
     public double Bateria;                       // W medidos: > 0 carregando, < 0 descarregando
     public bool BateriaOk, NaTomada;
@@ -80,7 +81,7 @@ public class MedidorEnergia
     [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint i, out IntPtr h);
     [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerUsage(IntPtr h, out uint mw);
 
-    IntPtr consulta, cPkg, cRam, gpu; bool temGpu;
+    IntPtr consulta, cPkg, cRam, cFreq, gpu; double nominal; bool temGpu;
     readonly Calibrador cal = new Calibrador();
     static string Arquivo { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ControleCoolers", "calibragem.txt"); } }
 
@@ -90,6 +91,9 @@ public class MedidorEnergia
         {
             if (PdhAddEnglishCounter(consulta, @"\Energy Meter(RAPL_Package0_PKG)\Power", IntPtr.Zero, out cPkg) != 0) cPkg = IntPtr.Zero;
             if (PdhAddEnglishCounter(consulta, @"\Energy Meter(RAPL_Package0_DRAM)\Power", IntPtr.Zero, out cRam) != 0) cRam = IntPtr.Zero;
+            // Velocidade real media = % de desempenho x frequencia nominal.
+            if (PdhAddEnglishCounter(consulta, @"\Processor Information(_Total)\% Processor Performance", IntPtr.Zero, out cFreq) != 0) cFreq = IntPtr.Zero;
+            try { nominal = Convert.ToDouble(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "~MHz", 0)); } catch { }
             PdhCollectQueryData(consulta);
         }
         try { temGpu = nvmlInit_v2() == 0 && nvmlDeviceGetHandleByIndex_v2(0, out gpu) == 0; } catch { temGpu = false; }
@@ -107,7 +111,8 @@ public class MedidorEnergia
     public LeituraEnergia Ler()
     {
         var l = new LeituraEnergia();
-        if (consulta != IntPtr.Zero && PdhCollectQueryData(consulta) == 0) { l.Cpu = Watts(cPkg); l.Ram = Watts(cRam); if (l.Ram <= 0) l.Ram = -1; }  // varios Intel informam RAM = 0
+        if (consulta != IntPtr.Zero && PdhCollectQueryData(consulta) == 0) { l.Cpu = Watts(cPkg); l.Ram = Watts(cRam); if (l.Ram <= 0) l.Ram = -1;
+            Valor v; if (nominal > 0 && cFreq != IntPtr.Zero && PdhGetFormattedCounterValue(cFreq, 0x8200, IntPtr.Zero, out v) == 0 && v.Status <= 1) l.Mhz = v.D * nominal / 100; }  // varios Intel informam RAM = 0
         uint mw; if (temGpu && nvmlDeviceGetPowerUsage(gpu, out mw) == 0) l.Gpu = mw / 1000.0;
         var b = new byte[32];  // SYSTEM_BATTERY_STATE: AcOnLine, BatteryPresent, ... Rate em 16
         if (CallNtPowerInformation(5, IntPtr.Zero, 0, b, b.Length) == 0)

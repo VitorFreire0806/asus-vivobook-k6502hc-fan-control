@@ -19,6 +19,7 @@ static class Cor
 class Deslizante : Control
 {
     int valor = 50; bool ativo;
+    public int Min = 0, Max = 100, Roda = 5, Pagina = 10;
     public event EventHandler Mudou;
     public Deslizante()
     {
@@ -29,23 +30,23 @@ class Deslizante : Control
     public bool Ativo { set { if (ativo != value) { ativo = value; Invalidate(); } } }
     public void Definir(int v, bool avisar)
     {
-        v = Math.Max(0, Math.Min(100, v));
+        v = Math.Max(Min, Math.Min(Max, v));
         if (v != valor) { valor = v; Invalidate(); }
         if (avisar && Mudou != null) Mudou(this, EventArgs.Empty);
     }
     int Raio { get { return Height / 2 - 3; } }
-    void DoMouse(int x) { Definir((int)Math.Round((x - Raio - 3) * 100.0 / Math.Max(1, Width - 2 * Raio - 6)), true); }
+    void DoMouse(int x) { Definir(Min + (int)Math.Round((x - Raio - 3) * (double)(Max - Min) / Math.Max(1, Width - 2 * Raio - 6)), true); }
     protected override void OnMouseDown(MouseEventArgs e) { Focus(); if (e.Button == MouseButtons.Left) DoMouse(e.X); }
     protected override void OnMouseMove(MouseEventArgs e) { if (e.Button == MouseButtons.Left) DoMouse(e.X); }
-    protected override void OnMouseWheel(MouseEventArgs e) { Definir(valor + Math.Sign(e.Delta) * 5, true); }
+    protected override void OnMouseWheel(MouseEventArgs e) { Definir(valor + Math.Sign(e.Delta) * Roda, true); }
     protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
     protected override void OnKeyDown(KeyEventArgs e)
     {
         int d = 0;
         if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) d = -1;
         else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) d = 1;
-        else if (e.KeyCode == Keys.PageDown) d = -10;
-        else if (e.KeyCode == Keys.PageUp) d = 10;
+        else if (e.KeyCode == Keys.PageDown) d = -Pagina;
+        else if (e.KeyCode == Keys.PageUp) d = Pagina;
         else if (e.KeyCode == Keys.Home) d = -100;
         else if (e.KeyCode == Keys.End) d = 100;
         if (d != 0) { e.Handled = true; Definir(valor + d, true); }
@@ -56,10 +57,10 @@ class Deslizante : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-        float r = Raio, y = Height / 2f, x0 = r + 3, x1 = Width - r - 3, x = x0 + (x1 - x0) * valor / 100f, esp = Math.Max(4, Height / 5f);
+        float r = Raio, y = Height / 2f, x0 = r + 3, x1 = Width - r - 3, x = x0 + (x1 - x0) * (valor - Min) / (Max - Min), esp = Math.Max(4, Height / 5f);
         Color c = ativo ? Cor.Destaque : Cor.Fraco;
         using (var p = new Pen(Cor.Trilho, esp) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawLine(p, x0, y, x1, y);
-        if (valor > 0) using (var p = new Pen(c, esp) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawLine(p, x0, y, x, y);
+        if (valor > Min) using (var p = new Pen(c, esp) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawLine(p, x0, y, x, y);
         using (var b = new SolidBrush(Cor.Texto)) g.FillEllipse(b, x - r, y - r, 2 * r, 2 * r);
         using (var p = new Pen(c, Focused ? 4 : 2)) g.DrawEllipse(p, x - r, y - r, 2 * r, 2 * r);
     }
@@ -113,7 +114,10 @@ class Janela : Form
 {
     class Linha { public Label Pct, Rpm, Nota; public Deslizante S; }
     readonly Linha[] ln = new Linha[2];
-    readonly Label cpu, gpu, estado, consumo, entrada, bateria, detalhe, tempos, tituloBat; readonly CheckBox vincular; readonly Button auto;
+    readonly Label cpu, gpu, estado, consumo, entrada, bateria, detalhe, tempos, tituloBat, turbo, turboNota; readonly CheckBox vincular; readonly Button auto, botTurbo;
+    readonly Label[] pctVel = new Label[2]; readonly Deslizante[] vel = new Deslizante[2];   // 0 = padrao, 1 = turbo
+    readonly System.Windows.Forms.Timer aplicar; readonly Label avisoTurbo;
+    bool? turboAgora; bool turboFalhou; double mhzReal = -1;
     readonly TemposBateria calcTempos = new TemposBateria();
     readonly Canal canal; readonly float k;
     bool manual; int ignorar;   // respostas a ignorar logo apos um comando local
@@ -138,7 +142,9 @@ class Janela : Form
         AutoScaleMode = AutoScaleMode.None;
         Text = "Controle dos Coolers"; BackColor = Cor.Fundo; ForeColor = Cor.Texto; Font = new Font("Segoe UI", 10);
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(S(460), S(586));
+        ClientSize = new Size(S(460), S(742));
+        int alt = Screen.PrimaryScreen.WorkingArea.Height - S(48);
+        if (ClientSize.Height > alt) { AutoScroll = true; AutoScrollMinSize = new Size(0, ClientSize.Height); ClientSize = new Size(ClientSize.Width + SystemInformation.VerticalScrollBarWidth, alt); }
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         var pc = Cartao(16, 16, 206, 72); Rotulo(pc, "CPU", 14, 0, 60, 72, 11, Cor.Fraco, ContentAlignment.MiddleLeft, false);
@@ -162,19 +168,45 @@ class Janela : Form
         tempos = Rotulo(pe, "", 14, 66, 404, 24, 9.5f, Cor.Texto, ContentAlignment.MiddleLeft, false);
         detalhe = Rotulo(pe, "", 14, 92, 400, 40, 9, Cor.Fraco, ContentAlignment.MiddleLeft, false);
 
-        vincular = new CheckBox { Text = "Vincular os dois", Left = S(18), Top = S(486), Width = S(200), Height = S(36), ForeColor = Cor.Texto, Checked = true };
+        var pt = Cartao(16, 480, 428, 148);
+        turbo = Rotulo(pt, "Turbo da CPU: --", 14, 4, 250, 24, 11, Cor.Texto, ContentAlignment.MiddleLeft, true);
+        turboNota = Rotulo(pt, "", 14, 28, 250, 20, 9, Cor.Fraco, ContentAlignment.MiddleLeft, false);
+        botTurbo = new Button { Text = "Ligar turbo", Left = S(268), Top = S(8), Width = S(150), Height = S(36), FlatStyle = FlatStyle.Flat, ForeColor = Cor.Texto, BackColor = Cor.Cartao, Enabled = false };
+        botTurbo.FlatAppearance.BorderColor = Cor.Destaque;
+        botTurbo.Click += (s, e) => { if (turboAgora != null) Velocidade(!turboAgora.Value); };
+        pt.Controls.Add(botTurbo);
+        int[] ini = new int[2]; Turbo.Carregar(out ini[0], out ini[1]);
+        for (int i = 0; i < 2; i++)
+        {
+            int n = i, y = 54 + i * 32;
+            Rotulo(pt, i == 0 ? "Padrão" : "Turbo", 14, y, 60, 28, 10, Cor.Texto, ContentAlignment.MiddleLeft, false);
+            var d = vel[i] = new Deslizante { Min = i == 0 ? Turbo.Minimo : Turbo.Base, Max = i == 0 ? Turbo.Base : Turbo.Maximo, Roda = 1, Pagina = 5,
+                Left = S(74), Top = S(y + 2), Width = S(258), Height = S(24), BackColor = Cor.Cartao, AccessibleName = i == 0 ? "Velocidade padrão, sem turbo" : "Velocidade máxima com turbo" };
+            d.Definir(ini[i], false); d.Mudou += (s, e) => MoveuVel(n); pt.Controls.Add(d);
+            pctVel[i] = Rotulo(pt, "", 336, y, 80, 28, 11, Cor.Texto, ContentAlignment.MiddleRight, true);
+        }
+        avisoTurbo = Rotulo(pt, "", 14, 122, 400, 20, 9, Cor.Fraco, ContentAlignment.MiddleLeft, false);
+        // Espera o slider parar antes de gravar no Windows.
+        aplicar = new System.Windows.Forms.Timer { Interval = 300 };
+        aplicar.Tick += (s, e) => AplicarVel();
+        FormClosing += (s, e) => { if (aplicar.Enabled) AplicarVel(); };
+        MostrarTurbo();
+
+        vincular = new CheckBox { Text = "Vincular os dois", Left = S(18), Top = S(642), Width = S(200), Height = S(36), ForeColor = Cor.Texto, Checked = true };
         vincular.CheckedChanged += (s, e) => { if (vincular.Checked) { ln[1].S.Definir(ln[0].S.Valor, false); Rotulos(); if (manual) Mandar(); } };
         Controls.Add(vincular);
-        auto = new Button { Text = "Automático", Left = S(284), Top = S(484), Width = S(160), Height = S(40), FlatStyle = FlatStyle.Flat, ForeColor = Cor.Texto, BackColor = Cor.Cartao };
+        auto = new Button { Text = "Automático", Left = S(284), Top = S(640), Width = S(160), Height = S(40), FlatStyle = FlatStyle.Flat, ForeColor = Cor.Texto, BackColor = Cor.Cartao };
         auto.FlatAppearance.BorderColor = Cor.Destaque;
         auto.Click += (s, e) => { manual = false; ignorar = 1; canal.Enviar("AUTO"); Modo(); };
         Controls.Add(auto);
-        estado = Rotulo(this, "Conectando ao serviço...", 18, 532, 426, 46, 9.5f, Cor.Fraco, ContentAlignment.MiddleLeft, false);
+        estado = Rotulo(this, "Conectando ao serviço...", 18, 688, 426, 46, 9.5f, Cor.Fraco, ContentAlignment.MiddleLeft, false);
 
         IntPtr h = Handle; // garante BeginInvoke antes do primeiro retorno
+#if !PREVIA
         canal = new Canal(d => { try { BeginInvoke((Action)(() => Atualizar(d))); } catch (InvalidOperationException) { } });
-        new Thread(LacoEnergia) { IsBackground = true }.Start();
         FormClosing += (s, e) => canal.Fechar();
+#endif
+        new Thread(LacoEnergia) { IsBackground = true }.Start();
         Modo();
     }
 
@@ -183,9 +215,33 @@ class Janela : Form
         try
         {
             var m = new MedidorEnergia();
-            while (true) { Thread.Sleep(1000); var l = m.Ler(); BeginInvoke((Action)(() => MostrarEnergia(l))); }
+            while (true) { Thread.Sleep(1000); var l = m.Ler(); BeginInvoke((Action)(() => { MostrarEnergia(l); mhzReal = l.Mhz; if (!IsDisposed) MostrarTurbo(); })); }
         }
         catch (InvalidOperationException) { }  // janela fechada
+    }
+    void MoveuVel(int i) { aplicar.Stop(); aplicar.Start(); MostrarTurbo(); }
+    void AplicarVel()
+    {
+        aplicar.Stop(); Turbo.Salvar(vel[0].Valor, vel[1].Valor);
+        int mhz; bool? t = Turbo.Ler(out mhz);   // mexer no slider do modo inativo so guarda o valor
+        if (t != null && Turbo.Efetivo(t.Value, mhz) != vel[t.Value ? 1 : 0].Valor * 100) Velocidade(t.Value); else MostrarTurbo();
+    }
+    void Velocidade(bool ligado) { turboFalhou = !Turbo.Aplicar(ligado, vel[ligado ? 1 : 0].Valor * 100); MostrarTurbo(); }
+    void MostrarTurbo()
+    {
+        int mhz; bool? t = Turbo.Ler(out mhz); bool outro = t != null && !aplicar.Enabled && Turbo.Efetivo(t.Value, mhz) != vel[t.Value ? 1 : 0].Valor * 100;
+        if (t != turboAgora) turboFalhou = turboFalhou && t == null;   // mudou de verdade: some o aviso
+        turboAgora = t; botTurbo.Enabled = t != null;
+        turbo.Text = Turbo.Texto(t, mhz);
+        turbo.ForeColor = outro ? Cor.Alerta : t == true ? Cor.Destaque : Cor.Texto;
+        if (t != null) botTurbo.Text = t.Value ? "Desligar turbo" : "Ligar turbo";
+        turboNota.ForeColor = turboFalhou || outro ? Cor.Alerta : Cor.Fraco;
+        turboNota.Text = turboFalhou ? "O Windows não aceitou a mudança." : t == null ? "Sem leitura do Windows" : (mhzReal > 0 ? "Agora: " + Turbo.Ghz(mhzReal, "0.00") : "") + (outro ? " · limite mudado fora do app" : "");
+        for (int i = 0; i < 2; i++) { vel[i].Ativo = t == (i == 1); pctVel[i].Text = Turbo.Ghz(vel[i].Valor * 100, "0.0"); }
+        bool quente = vel[1].Valor > Turbo.Quente;
+        pctVel[1].ForeColor = avisoTurbo.ForeColor = quente ? Cor.Alerta : Cor.Fraco;
+        if (!quente) pctVel[1].ForeColor = Cor.Texto;
+        avisoTurbo.Text = quente ? "Turbo acima de 2,7 GHz esquenta em render." : "Sem turbo, o máximo é 2,5 GHz.";
     }
     static string W(double v) { return Math.Round(v) + " W"; }
     void MostrarEnergia(LeituraEnergia l)

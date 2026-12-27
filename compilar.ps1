@@ -16,7 +16,7 @@ if(-not (Test-Path "$b\icone.ico")){
 $o='/nologo','/platform:x64','/optimize+','/codepage:65001','/warn:4'
 & $csc $o "/out:$b\TestesRegras.exe" "$PSScriptRoot\src\Controlador.cs" "$PSScriptRoot\src\TestesRegras.cs"; if($LASTEXITCODE){throw 'testes'}
 & $csc $o "/out:$b\ControleCoolersServico.exe" /r:System.ServiceProcess.dll "$PSScriptRoot\src\Controlador.cs" "$PSScriptRoot\src\Servico.cs"; if($LASTEXITCODE){throw 'servico'}
-& $csc $o /target:winexe "/win32icon:$b\icone.ico" "/out:$b\ControleCoolers.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\src\Energia.cs" "$PSScriptRoot\src\Janela.cs"; if($LASTEXITCODE){throw 'janela'}
+& $csc $o /target:winexe "/win32icon:$b\icone.ico" "/out:$b\ControleCoolers.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\src\Energia.cs" "$PSScriptRoot\src\Turbo.cs" "$PSScriptRoot\src\Janela.cs"; if($LASTEXITCODE){throw 'janela'}
 & "$b\TestesRegras.exe"; if($LASTEXITCODE){throw 'regras'}
 & $csc $o "/out:$b\TestesEnergia.exe" "$PSScriptRoot\src\Energia.cs" "$PSScriptRoot\src\TestesEnergia.cs"; if($LASTEXITCODE){throw 'testes energia'}
 & "$b\TestesEnergia.exe"; if($LASTEXITCODE){throw 'energia'}
